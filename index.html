@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lily Bouquet</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #050308; overflow: hidden; font-family: system-ui, sans-serif; }
+  canvas { display: block; }
+  #msg {
+    position: fixed; left: 0; right: 0; bottom: 28px; text-align: center;
+    color: #ffd6ea; font-size: clamp(18px, 4vw, 28px); letter-spacing: .04em;
+    opacity: 0; transition: opacity 2s; pointer-events: none;
+    text-shadow: 0 0 14px #ff2d95aa;
+  }
+  #hint { position: fixed; top: 14px; left: 0; right: 0; text-align: center; color: #ffffff55; font-size: 13px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="hint">drag to rotate · scroll to zoom</div>
+<!-- Change this message to whatever you like -->
+<div id="msg">for you 🌸</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const V = THREE.Vector3;
+
+// ---------- seeded random so the bouquet looks the same every time ----------
+let seed = 20261205;
+function rand() {
+  seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+}
+
+// ---------- voxel store ----------
+const vox = new Map();
+function put(x, y, z, color) {
+  x = Math.round(x); y = Math.round(y); z = Math.round(z);
+  const c = color instanceof THREE.Color ? color : new THREE.Color(color);
+  vox.set(x + ',' + y + ',' + z, { x, y, z, c });
+}
+const putV = (p, color) => put(p.x, p.y, p.z, color);
+
+// ---------- wrapping paper cone ----------
+const WB = 4, WT = 56;
+const rAt = y => 2.5 + (y - WB) * 0.48;
+const lilacLight = new THREE.Color('#f6efff');
+const lilacDark = new THREE.Color('#bfa3e6');
+
+for (let y = WB; y <= WT + 8; y++) {
+  const r = rAt(y), R = Math.ceil(r) + 1;
+  for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
+    const d = Math.hypot(x, z);
+    if (d > r || d < r - 1.7) continue;
+    const th = Math.atan2(x, z);                       // 0 = front (+z)
+    const top = WT - 5 * Math.cos(th) + 1.5 * Math.sin(th * 7);
+    if (y > top) continue;
+    const pleat = 0.5 + 0.5 * Math.sin(th * 22 + y * 0.12);
+    put(x, y, z, lilacLight.clone().lerp(lilacDark, pleat * 0.85));
+  }
+}
+
+// greenery filling the top of the cone
+const greens = ['#0f7a32', '#15913c', '#1fa846', '#0b6b2b'];
+{
+  const Rc = rAt(52) - 1.5;
+  for (let x = -Rc; x <= Rc; x++) for (let z = -Rc; z <= Rc; z++) {
+    const d = Math.hypot(x, z);
+    if (d > Rc) continue;
+    const ys = 50 + 9 * (1 - (d / Rc) ** 2);
+    for (let k = 0; k < 2; k++) put(x, ys - k, z, greens[(rand() * greens.length) | 0]);
+  }
+}
+
+// ---------- ribbon ----------
+const pinkA = '#ff2f9a', pinkB = '#ff52ad', pinkEdge = '#d4127a';
+for (let y = 11; y <= 16; y++) {
+  const r = rAt(y) + 1.3, R = Math.ceil(r) + 1;
+  for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) {
+    const d = Math.hypot(x, z);
+    if (d > r || d < r - 1.6) continue;
+    const th = Math.atan2(x, z);
+    put(x, y, z, (y === 11 || y === 16) ? pinkEdge : (Math.sin(th * 10 + y) > 0 ? pinkA : pinkB));
+  }
+}
+const z0 = rAt(13) + 2.5;
+// bow loops
+for (const sgn of [-1, 1]) {
+  const cx = sgn * 5.5, cy = 15;
+  for (let a = 0; a < Math.PI * 2; a += 0.04) {
+    const px = cx + 5 * Math.cos(a), py = cy + 3.4 * Math.sin(a);
+    const pz = z0 + 1.6 * Math.abs(Math.cos(a)) * (sgn * Math.cos(a) > 0 ? 1 : 0.3);
+    for (let w = -1; w <= 1; w++) put(px, py, pz + w, Math.sin(a) > 0 ? pinkB : pinkA);
+  }
+}
+// knot
+for (let x = -1; x <= 1; x++) for (let y = 13; y <= 16; y++) for (let z = 0; z <= 2; z++) put(x, y, z0 + z - 1, pinkEdge);
+// hanging tails
+for (const [ex, ez] of [[5, 3], [11, 1]]) {
+  for (let t = 0; t <= 1; t += 0.015) {
+    const px = THREE.MathUtils.lerp(0, ex, t) + Math.sin(t * Math.PI * 2) * 1.5;
+    const py = THREE.MathUtils.lerp(13, -15, t);
+    const pz = THREE.MathUtils.lerp(z0, z0 + ez, t);
+    for (let s = -1.2; s <= 1.2; s += 0.5) put(px + s, py, pz, t > 0.97 ? pinkEdge : (s > 0 ? pinkA : pinkB));
+  }
+}
+
+// ---------- stems ----------
+const stemCols = ['#2fbf4a', '#27a83f', '#3dd15a', '#1f9a38'];
+[[0, 0], [2, 1], [-2, 1], [1, -2], [-1, -2], [3, -1], [-3, -1]].forEach(([ox, oz], i) => {
+  for (let y = -20; y <= WB + 4; y++)
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++)
+      if (Math.abs(dx) + Math.abs(dz) <= 1)
+        put(ox * 1.3 + dx, y, oz * 1.3 + dz, y === -20 ? '#a6e88a' : stemCols[i % stemCols.length]);
+});
+
+// ---------- helpers ----------
+function basis(d) {
+  const tmp = Math.abs(d.y) < 0.9 ? new V(0, 1, 0) : new V(1, 0, 0);
+  const e1 = new V().crossVectors(d, tmp).normalize();
+  const e2 = new V().crossVectors(d, e1).normalize();
+  return [e1, e2];
+}
+function sph(azDeg, elDeg) {
+  const az = THREE.MathUtils.degToRad(azDeg), el = THREE.MathUtils.degToRad(elDeg);
+  return new V(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
+}
+
+// ---------- lily ----------
+const STARGAZER = {
+  petal(t, f) {
+    if (t < 0.1) return '#d9f2b0';
+    if (t > 0.12 && t < 0.62 && f < 0.7 && rand() < 0.1) return '#8a0a2e';
+    if (f > 0.8) return '#ffe1ef';
+    if (f < 0.3 && t < 0.9) return '#d8006a';
+    return '#ff4aa2';
+  },
+};
+const WHITE = {
+  petal(t, f) {
+    if (t < 0.32 && f < 0.5) return '#cdeea0';
+    if (t > 0.15 && t < 0.5 && f < 0.5 && rand() < 0.03) return '#f08aa8';
+    return f > 0.6 ? '#ffffff' : '#f1ecfb';
+  },
+};
+
+function lily(c, dir, type, L = 13) {
+  const d = dir.clone().normalize();
+  const [e1, e2] = basis(d);
+  const rot = rand() * Math.PI;
+  for (let k = 0; k < 6; k++) {
+    const ang = rot + k * Math.PI / 3 + (rand() - 0.5) * 0.2;
+    const u = e1.clone().multiplyScalar(Math.cos(ang)).addScaledVector(e2, Math.sin(ang));
+    const v = new V().crossVectors(d, u);
+    const inner = k % 2 === 1;
+    const len = L * (inner ? 0.95 : 1.0) * (0.92 + rand() * 0.12);
+    const maxW = inner ? 3.6 : 3.0;
+    for (let t = 0; t <= 1; t += 0.015) {
+      const w = Math.max(0.5, maxW * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.8)), 0.7));
+      const rad = 1 + len * t;
+      const ax = len * (1.0 * t - 1.15 * t * t);
+      for (let s = -w; s <= w + 1e-6; s += 0.4) {
+        const p = c.clone().addScaledVector(u, rad).addScaledVector(d, ax + Math.abs(s) * 0.25).addScaledVector(v, s);
+        const col = type.petal(t, Math.abs(s) / w);
+        putV(p, col);
+        putV(p.clone().addScaledVector(d, -0.7), col);
+      }
+    }
+  }
+  // throat
+  for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) put(c.x + x, c.y + y, c.z + z, '#b5e07a');
+  // stamens with orange-red anthers
+  for (let k = 0; k < 6; k++) {
+    const ang = rot + Math.PI / 6 + k * Math.PI / 3;
+    const u = e1.clone().multiplyScalar(Math.cos(ang)).addScaledVector(e2, Math.sin(ang));
+    const v = new V().crossVectors(d, u);
+    const g = d.clone().multiplyScalar(0.9).addScaledVector(u, 0.38).normalize();
+    const len = L * 0.72;
+    let p;
+    for (let t = 0; t <= len; t += 0.3) { p = c.clone().addScaledVector(g, t); putV(p, '#c9ec8f'); }
+    for (let s = -1; s <= 1; s++) putV(p.clone().addScaledVector(v, s).addScaledVector(g, 1), s === 0 ? '#d9361a' : '#ff4b1f');
+  }
+  // pistil
+  let p;
+  for (let t = 0; t <= L * 0.8; t += 0.3) { p = c.clone().addScaledVector(d, t); putV(p, '#9fdc6a'); }
+  for (let x = 0; x <= 1; x++) for (let y = 0; y <= 1; y++) put(p.x + x, p.y + y, p.z, '#4fae3e');
+}
+
+// ---------- bud ----------
+function bud(c, dir, len, tipColor) {
+  const d = dir.clone().normalize();
+  const [e1, e2] = basis(d);
+  for (let t = 0; t <= 1; t += 0.03) {
+    const r = 2.3 * Math.pow(Math.sin(Math.PI * Math.min(t * 1.15, 1)), 0.6);
+    const ctr = c.clone().addScaledVector(d, t * len);
+    for (let a = -r; a <= r; a += 0.6) for (let b = -r; b <= r; b += 0.6) {
+      if (a * a + b * b > r * r) continue;
+      putV(ctr.clone().addScaledVector(e1, a).addScaledVector(e2, b), t > 0.55 ? tipColor : '#8fd66b');
+    }
+  }
+}
+
+// ---------- leaf ----------
+const leafCols = ['#16a34a', '#22c55e', '#4ade80', '#0f8a3a'];
+function leaf(c, dir, L) {
+  const d = dir.clone().normalize();
+  const side = new V().crossVectors(d, new V(0, 1, 0)).normalize();
+  if (side.lengthSq() < 0.01) side.set(1, 0, 0);
+  const pal = (rand() * 2) | 0;
+  for (let t = 0; t <= 1; t += 0.02) {
+    const w = 2.4 * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.7)), 0.8);
+    const p0 = c.clone().addScaledVector(d, L * t).add(new V(0, -0.45 * L * t * t, 0));
+    for (let s = -w; s <= w + 1e-6; s += 0.45)
+      putV(p0.clone().addScaledVector(side, s), Math.abs(s) < 0.5 ? leafCols[3] : leafCols[pal + (s > 0 ? 1 : 0)]);
+  }
+}
+
+// ---------- arrange the bouquet ----------
+const CENTER = new V(0, 60, 0);
+
+for (let i = 0; i < 26; i++) {
+  const dir = sph(rand() * 360, -10 + rand() * 50);
+  leaf(CENTER.clone().addScaledVector(dir, 12), dir.clone().add(new V(0, 0.3, 0)), 18 + rand() * 9);
+}
+
+const buds = [[-70, 55, 24, '#f6a7c9'], [65, 50, 24, '#f3f9ea'], [5, 78, 22, '#f6a7c9'],
+              [125, 55, 23, '#f3f9ea'], [-130, 35, 24, '#f6a7c9'], [-110, 70, 22, '#f3f9ea']];
+for (const [az, el, dist, col] of buds) {
+  const dir = sph(az, el);
+  bud(CENTER.clone().addScaledVector(dir, dist - 8), dir, 12, col);
+}
+
+// [azimuth, elevation, distance from centre, type, size]  azimuth 0 = facing the viewer
+const S = STARGAZER, W = WHITE;
+const lilies = [
+  [0, 28, 16, W, 19], [-45, 12, 18, S, 19], [45, 8, 18, S, 20], [-20, 58, 15, S, 18],
+  [28, 52, 15, W, 18], [-88, 8, 19, S, 18], [88, 18, 19, S, 19], [140, 35, 17, W, 18],
+  [-140, 38, 17, S, 18], [180, 62, 13, W, 16], [10, 85, 10, S, 16], [-62, 40, 18, W, 16],
+  [68, 42, 17, S, 16], [-20, -8, 20, S, 16],
+];
+for (const [az, el, dist, type, size] of lilies) {
+  const dir = sph(az, el);
+  lily(CENTER.clone().addScaledVector(dir, dist), dir, type, size);
+}
+
+// ---------- build the instanced mesh ----------
+const all = [...vox.values()].filter(({ x, y, z }) =>
+  !(vox.has((x+1)+','+y+','+z) && vox.has((x-1)+','+y+','+z) &&
+    vox.has(x+','+(y+1)+','+z) && vox.has(x+','+(y-1)+','+z) &&
+    vox.has(x+','+y+','+(z+1)) && vox.has(x+','+y+','+(z-1))));
+all.sort((a, b) => a.y - b.y || (a.x + a.z) - (b.x + b.z));
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#050308');
+
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 1, 2000);
+const TARGET = new V(0, 36, 0);
+camera.position.set(0, 36 + 15, 100);
+
+scene.add(new THREE.HemisphereLight('#ffffff', '#3a2050', 1.6));
+const sun = new THREE.DirectionalLight('#ffffff', 1.8);
+sun.position.set(60, 120, 100);
+scene.add(sun);
+const rim = new THREE.DirectionalLight('#ff9bd0', 0.6);
+rim.position.set(-80, 40, -60);
+scene.add(rim);
+
+const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.92, 0.92, 0.92), new THREE.MeshLambertMaterial(), all.length);
+mesh.frustumCulled = false;
+const m = new THREE.Matrix4();
+all.forEach((v, i) => {
+  m.makeTranslation(v.x, v.y, v.z);
+  mesh.setMatrixAt(i, m);
+  mesh.setColorAt(i, v.c.clone().multiplyScalar(0.92 + rand() * 0.12));
+});
+mesh.count = 0;
+scene.add(mesh);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(TARGET);
+controls.enableDamping = true;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 1.2;
+controls.enablePan = false;
+
+function fit() {
+  const aspect = innerWidth / innerHeight;
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+  const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const dist = Math.max(71 / t, 50 / (t * aspect));
+  const dir = camera.position.clone().sub(TARGET);
+  camera.position.copy(TARGET).addScaledVector(dir.normalize(), dist);
+  renderer.setSize(innerWidth, innerHeight);
+}
+fit();
+addEventListener('resize', fit);
+
+// ---------- animate: build bottom-to-top, then spin ----------
+const BUILD_MS = 4000;
+const start = performance.now();
+let shown = false;
+renderer.setAnimationLoop(now => {
+  const p = Math.min(1, (now - start) / BUILD_MS);
+  mesh.count = Math.floor(all.length * (1 - Math.pow(1 - p, 2)));
+  if (p >= 1 && !shown) { shown = true; document.getElementById('msg').style.opacity = 1; }
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
